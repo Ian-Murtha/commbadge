@@ -192,8 +192,24 @@ async function copyDbg() {
 // after a phone's screen lock kills its relay link). If video stops advancing for ~10s, rebuild it.
 const stall = { rx: null, tx: null, rxStill: 0, txStill: 0, last: 0, count: 0 };
 function resetStall() { stall.rx = stall.tx = null; stall.rxStill = stall.txStill = 0; }
+// Each phone says 'away' when it is locked or backgrounded and 'back' when it returns. Their video
+// stopping while they're away is expected, so it isn't treated as a stall.
+const away = { on: false, stopped: false, moving: 0 };
+function setPartnerAway(on) {
+  away.on = on; away.stopped = false; away.moving = 0; resetStall();
+  if (pc && pc.connectionState === 'connected') showConnected();
+}
+function showConnected() { setStatus('live', away.on ? 'Connected – other person is away' : 'Connected'); }
+// In case 'back' gets lost: their video stopping and then moving again also means they're back.
+function checkAway(rxF) {
+  if (typeof rxF !== 'number') return;
+  if (rxF === stall.rx) { away.stopped = true; away.moving = 0; }
+  else if (away.stopped && ++away.moving >= 2) { setPartnerAway(false); return; }
+  stall.rx = rxF;
+}
 function checkStall(mine, rxF, txF) {
   if (!active || pc !== mine || mine.connectionState !== 'connected' || document.visibilityState !== 'visible') { stall.rxStill = stall.txStill = 0; return; }
+  if (away.on) { stall.rxStill = stall.txStill = 0; checkAway(rxF); return; }
   if (typeof rxF === 'number' && rxF > 0) { stall.rxStill = (rxF === stall.rx) ? stall.rxStill + 1 : 0; stall.rx = rxF; }
   const vt = localStream && localStream.getVideoTracks()[0];
   if (typeof txF === 'number' && vt && vt.readyState === 'live' && vt.enabled) { stall.txStill = (txF === stall.tx) ? stall.txStill + 1 : 0; stall.tx = txF; }
@@ -449,7 +465,7 @@ function joinChannel() {
     if (status === 'SUBSCRIBED') {
       clearTimeout(signalFailTimer); clearTimeout(signalGiveUpTimer); signalFailTimer = signalGiveUpTimer = null;
       try { await ch.track({ t: Date.now() }); } catch (e) {}
-      if (pc && pc.connectionState === 'connected') setStatus('live', 'Connected');
+      if (pc && pc.connectionState === 'connected') showConnected();
       else if (peerId) recover();                                              // the network may have changed while offline
       else setStatus('connecting', 'Waiting for the other person…');
     } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT' || status === 'CLOSED') {
@@ -513,7 +529,8 @@ function makePC() {
     const s = mine.connectionState; dbg.conn = s; renderDbg();
     if (s === 'connected') {
       clearTimeout(watchdog); clearTimeout(lostTimer); clearTimeout(retryTimer);
-      setStatus('live', 'Connected'); getEl('no-stream-msg').style.display = 'none';
+      showConnected(); getEl('no-stream-msg').style.display = 'none';
+      if (document.visibilityState === 'hidden') send({ kind: 'away' });       // reconnected while we're away: say so again
     } else if (s === 'disconnected') {
       setStatus('connecting', 'Reconnecting…');
       clearTimeout(lostTimer);
@@ -527,6 +544,7 @@ function makePC() {
 function closePC() {
   clearTimeout(watchdog); clearTimeout(lostTimer); clearTimeout(retryTimer); clearInterval(statsTimer);
   const old = pc; pc = null; pendingCandidates = [];
+  setPartnerAway(false);
   if (old) { old.onicecandidate = old.onicecandidateerror = old.oniceconnectionstatechange = old.ontrack = old.onconnectionstatechange = null; try { old.close(); } catch (e) {} }
   getEl('remote-video').srcObject = null;
   getEl('no-stream-msg').style.display = 'flex';
@@ -587,6 +605,8 @@ async function onSignal(m) {
     else pendingCandidates.push(m.candidate);
   } else if (m.kind === 'need-offer') {
     if (iAmCaller()) { closePC(); startAsCaller(); }
+  } else if (m.kind === 'away' || m.kind === 'back') {
+    setPartnerAway(m.kind === 'away');
   }
 }
 
@@ -622,6 +642,7 @@ function cleanup(msg) {
 // Safety net: if the page is hidden for 10 minutes mid-call, end it rather than leave the camera running.
 document.addEventListener('visibilitychange', () => {
   if (!active) return;
+  send({ kind: document.visibilityState === 'hidden' ? 'away' : 'back' });
   if (document.visibilityState === 'hidden') {
     hiddenTimer = setTimeout(() => { if (active) endCall(); }, 10 * 60 * 1000);
   } else {
