@@ -93,7 +93,7 @@
   <!-- Connect button (shown when not in a call) -->
   <div id="card-action">
     <button class="call-btn green" id="btn-connect" onclick="connect()">&#9679; Connect</button>
-    <div class="embed-hide" id="version-text" style="text-align:center;font-family:var(--mono);font-size:11px;color:var(--muted);padding-top:0.75rem">IPM's CommBadge v2.2.0</div>
+    <div class="embed-hide" id="version-text" style="text-align:center;font-family:var(--mono);font-size:11px;color:var(--muted);padding-top:0.75rem">IPM's CommBadge v2.2.1</div>
   </div>
 
   <!-- Video -->
@@ -180,7 +180,7 @@ function renderDbg() {
   t.dataset.txt = text; t.textContent = text;
 }
 async function copyDbg() {
-  const text = '[CommBadge v2.2.0 ' + new Date().toISOString() + ']\n' + dbgText() + '\nUA: ' + navigator.userAgent + '\nURL: ' + location.pathname + location.search;
+  const text = '[CommBadge v2.2.1 ' + new Date().toISOString() + ']\n' + dbgText() + '\nUA: ' + navigator.userAgent + '\nURL: ' + location.pathname + location.search;
   try { await navigator.clipboard.writeText(text); showToast('Diagnostics copied'); return; } catch (e) {}
   try {                                                      // fallback for browsers that block the clipboard API
     const ta = document.createElement('textarea'); ta.value = text; ta.style.position = 'fixed'; ta.style.opacity = '0';
@@ -379,15 +379,20 @@ async function restoreAudioOutput() {
   try { const rv = getEl('remote-video'); if (rv && rv.setSinkId) await rv.setSinkId('default'); } catch (err) {}
 }
 
-// Keep the screen awake during a call
+// Keep the screen awake during a call. The browser cancels the lock whenever the page is hidden (for
+// example when the phone locks), so forget it then; the visibilitychange handler asks for a new one.
 async function requestWakeLock() {
-  if (!('wakeLock' in navigator)) return;
-  try { wakeLock = await navigator.wakeLock.request('screen'); } catch (e) {}
+  if (!('wakeLock' in navigator) || wakeLock) return;
+  try {
+    const lock = await navigator.wakeLock.request('screen');
+    if (!active || wakeLock) { lock.release().catch(() => {}); return; }   // call ended (or another request won) meanwhile
+    wakeLock = lock;
+    lock.addEventListener('release', () => { if (wakeLock === lock) wakeLock = null; });
+  } catch (e) {}
 }
 async function releaseWakeLock() {
-  if (!wakeLock) return;
-  try { await wakeLock.release(); } catch (e) {}
-  wakeLock = null;
+  const lock = wakeLock; wakeLock = null;
+  if (lock) { try { await lock.release(); } catch (e) {} }
 }
 
 // ── Relay servers ─────────────────────────────────────────────
