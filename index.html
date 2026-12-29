@@ -165,7 +165,7 @@ const RELAY_ONLY = new URLSearchParams(window.location.search).get('relay') === 
 // ── State ─────────────────────────────────────────────────────
 let supabaseClient = null, channel = null, pc = null, localStream = null;
 let iceServers = STUN_SERVERS, peerId = null, pendingCandidates = [];
-let active = false, isMuted = false, isCamHidden = false, cameraFacing = 'rear';
+let active = false, isMuted = false, isCamHidden = false, cameraFacing = 'front';
 const dbg = { relay: 'not loaded', h: 0, s: 0, r: 0, err: '', ice: '-', conn: '-', rx: 0, rxErr: '', role: '', pairs: '', media: '' };
 function dbgText() {
   return 'relay: ' + dbg.relay + ' | candidates host ' + dbg.h + ' stun ' + dbg.s + ' relay ' + dbg.r + ' | remote cand ' + dbg.rx + (dbg.rxErr ? ' (' + dbg.rxErr + ')' : '') + ' | ' + dbg.role + ' | ice ' + dbg.ice + (dbg.pairs ? ' | ' + dbg.pairs : '') + ' | conn ' + dbg.conn + (dbg.media ? ' | ' + dbg.media : '') + (dbg.err ? ' | ' + dbg.err : '');
@@ -626,7 +626,7 @@ function cleanup(msg) {
   if (localStream) { localStream.getTracks().forEach(t => t.stop()); localStream = null; }
   releaseWakeLock();
   clearTimeout(hiddenTimer); hiddenTimer = null;
-  isMuted = false; isCamHidden = false;
+  isMuted = false; isCamHidden = false; cameraFacing = 'front';   // every call starts on the front camera
   const lv = getEl('local-video'); lv.srcObject = null; lv.style.opacity = '1';
   const bm = getEl('btn-mute'), bc = getEl('btn-cam');
   bm.classList.remove('active'); bm.title = 'Mute microphone';
