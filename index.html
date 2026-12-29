@@ -74,7 +74,20 @@
     .video-icon-btn:disabled { opacity: 0.3; cursor: default; }
     .video-icon-btn.active { background: var(--warn); border-color: var(--warn); color: #2a2210; }
 
-
+    /* Text chat */
+    .chat-head { display: flex; align-items: center; gap: 8px; font-family: var(--mono); font-size: 12px; color: var(--muted); }
+    .chat-head #chat-status { flex: 1; }
+    .chat-close { font-family: var(--mono); font-size: 11px; padding: 0.4rem 0.8rem; border-radius: 6px; border: 1px solid var(--border2); background: transparent; color: var(--muted); cursor: pointer; }
+    .chat-log { height: 200px; overflow-y: auto; margin: 0.75rem 0; display: flex; flex-direction: column; gap: 0.5rem; }
+    .chat-msg { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 14px; }
+    .chat-who { font-family: var(--mono); font-size: 11px; color: var(--blue); margin-right: 8px; }
+    .chat-msg.you .chat-who { color: var(--accent); }
+    .chat-msg.pending { opacity: 0.55; }
+    .chat-note { font-family: var(--mono); font-size: 10px; color: var(--danger); margin-left: 8px; }
+    .chat-form { display: flex; gap: 8px; }
+    .chat-form input { flex: 1; min-width: 0; background: var(--surface2); border: 1px solid var(--border2); border-radius: var(--r-sm); padding: 0 12px; color: var(--text); font-family: var(--sans); font-size: 16px; }
+    .chat-form input:disabled { opacity: 0.4; }
+    .chat-form .call-btn { width: auto; padding: 0 18px; }
 
     /* Toast */
     .toast { position: fixed; bottom: calc(1.5rem + env(safe-area-inset-bottom)); left: 50%; transform: translateX(-50%) translateY(10px); background: var(--surface2); border: 1px solid var(--border2); border-radius: 999px; padding: 9px 20px; font-family: var(--mono); font-size: 12px; color: var(--text); opacity: 0; transition: opacity 0.2s, transform 0.2s; pointer-events: none; white-space: nowrap; z-index: 400; }
@@ -93,7 +106,8 @@
   <!-- Connect button (shown when not in a call) -->
   <div id="card-action">
     <button class="call-btn green" id="btn-connect" onclick="connect()">&#9679; Connect</button>
-    <div class="embed-hide" id="version-text" style="text-align:center;font-family:var(--mono);font-size:11px;color:var(--muted);padding-top:0.75rem">IPM's CommBadge v2.2.0</div>
+    <button class="call-btn blue" id="btn-open-chat" onclick="openChat()" style="margin-top:0.75rem">Chat</button>
+    <div class="embed-hide" id="version-text" style="text-align:center;font-family:var(--mono);font-size:11px;color:var(--muted);padding-top:0.75rem">IPM's CommBadge v2.3.0</div>
   </div>
 
   <!-- Video -->
@@ -126,8 +140,27 @@
             <path d="M3.5 18H16a5.5 5.5 0 0 0 5.5-5.5" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
           </svg>
         </button>
+        <button class="video-icon-btn" id="btn-chat" onclick="openChat()" aria-label="Open chat" title="Open chat">
+          <svg viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+            <path d="M4 5.5h16v11H10L5.5 20v-3.5H4v-11Z" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+        </button>
       </div>
     </div>
+  </div>
+
+  <!-- Text chat (works with or without a call) -->
+  <div class="card" id="card-chat" style="display:none">
+    <div class="chat-head">
+      <span class="stream-dot" id="chat-dot"></span>
+      <span id="chat-status"></span>
+      <button type="button" class="chat-close" onclick="closeChat()">Close chat</button>
+    </div>
+    <div class="chat-log" id="chat-log" role="log" aria-live="polite"></div>
+    <form class="chat-form" onsubmit="sendChat(event)">
+      <input id="chat-input" type="text" maxlength="500" placeholder="Message" aria-label="Message" autocomplete="off" enterkeyhint="send" disabled>
+      <button type="submit" class="call-btn blue" id="btn-chat-send" disabled>Send</button>
+    </form>
   </div>
 
   <div id="dbg" style="display:none;text-align:center;font-family:var(--mono);font-size:10px;color:var(--muted);padding:0.4rem 0.5rem">
@@ -165,7 +198,7 @@ const RELAY_ONLY = new URLSearchParams(window.location.search).get('relay') === 
 // ── State ─────────────────────────────────────────────────────
 let supabaseClient = null, channel = null, pc = null, localStream = null;
 let iceServers = STUN_SERVERS, peerId = null, pendingCandidates = [];
-let active = false, isMuted = false, isCamHidden = false, cameraFacing = 'rear';
+let active = false, isMuted = false, isCamHidden = false, cameraFacing = 'front';
 const dbg = { relay: 'not loaded', h: 0, s: 0, r: 0, err: '', ice: '-', conn: '-', rx: 0, rxErr: '', role: '', pairs: '', media: '' };
 function dbgText() {
   return 'relay: ' + dbg.relay + ' | candidates host ' + dbg.h + ' stun ' + dbg.s + ' relay ' + dbg.r + ' | remote cand ' + dbg.rx + (dbg.rxErr ? ' (' + dbg.rxErr + ')' : '') + ' | ' + dbg.role + ' | ice ' + dbg.ice + (dbg.pairs ? ' | ' + dbg.pairs : '') + ' | conn ' + dbg.conn + (dbg.media ? ' | ' + dbg.media : '') + (dbg.err ? ' | ' + dbg.err : '');
@@ -180,7 +213,7 @@ function renderDbg() {
   t.dataset.txt = text; t.textContent = text;
 }
 async function copyDbg() {
-  const text = '[CommBadge v2.2.0 ' + new Date().toISOString() + ']\n' + dbgText() + '\nUA: ' + navigator.userAgent + '\nURL: ' + location.pathname + location.search;
+  const text = '[CommBadge v2.3.0 ' + new Date().toISOString() + ']\n' + dbgText() + '\nUA: ' + navigator.userAgent + '\nURL: ' + location.pathname + location.search;
   try { await navigator.clipboard.writeText(text); showToast('Diagnostics copied'); return; } catch (e) {}
   try {                                                      // fallback for browsers that block the clipboard API
     const ta = document.createElement('textarea'); ta.value = text; ta.style.position = 'fixed'; ta.style.opacity = '0';
@@ -192,8 +225,24 @@ async function copyDbg() {
 // after a phone's screen lock kills its relay link). If video stops advancing for ~10s, rebuild it.
 const stall = { rx: null, tx: null, rxStill: 0, txStill: 0, last: 0, count: 0 };
 function resetStall() { stall.rx = stall.tx = null; stall.rxStill = stall.txStill = 0; }
+// Each phone says 'away' when it is locked or backgrounded and 'back' when it returns. Their video
+// stopping while they're away is expected, so it isn't treated as a stall.
+const away = { on: false, stopped: false, moving: 0 };
+function setPartnerAway(on) {
+  away.on = on; away.stopped = false; away.moving = 0; resetStall();
+  if (pc && pc.connectionState === 'connected') showConnected();
+}
+function showConnected() { setStatus('live', away.on ? 'Connected – other person is away' : 'Connected'); }
+// In case 'back' gets lost: their video stopping and then moving again also means they're back.
+function checkAway(rxF) {
+  if (typeof rxF !== 'number') return;
+  if (rxF === stall.rx) { away.stopped = true; away.moving = 0; }
+  else if (away.stopped && ++away.moving >= 2) { setPartnerAway(false); return; }
+  stall.rx = rxF;
+}
 function checkStall(mine, rxF, txF) {
   if (!active || pc !== mine || mine.connectionState !== 'connected' || document.visibilityState !== 'visible') { stall.rxStill = stall.txStill = 0; return; }
+  if (away.on) { stall.rxStill = stall.txStill = 0; checkAway(rxF); return; }
   if (typeof rxF === 'number' && rxF > 0) { stall.rxStill = (rxF === stall.rx) ? stall.rxStill + 1 : 0; stall.rx = rxF; }
   const vt = localStream && localStream.getVideoTracks()[0];
   if (typeof txF === 'number' && vt && vt.readyState === 'live' && vt.enabled) { stall.txStill = (txF === stall.tx) ? stall.txStill + 1 : 0; stall.tx = txF; }
@@ -379,15 +428,20 @@ async function restoreAudioOutput() {
   try { const rv = getEl('remote-video'); if (rv && rv.setSinkId) await rv.setSinkId('default'); } catch (err) {}
 }
 
-// Keep the screen awake during a call
+// Keep the screen awake during a call. The browser cancels the lock whenever the page is hidden (for
+// example when the phone locks), so forget it then; the visibilitychange handler asks for a new one.
 async function requestWakeLock() {
-  if (!('wakeLock' in navigator)) return;
-  try { wakeLock = await navigator.wakeLock.request('screen'); } catch (e) {}
+  if (!('wakeLock' in navigator) || wakeLock) return;
+  try {
+    const lock = await navigator.wakeLock.request('screen');
+    if (!active || wakeLock) { lock.release().catch(() => {}); return; }   // call ended (or another request won) meanwhile
+    wakeLock = lock;
+    lock.addEventListener('release', () => { if (wakeLock === lock) wakeLock = null; });
+  } catch (e) {}
 }
 async function releaseWakeLock() {
-  if (!wakeLock) return;
-  try { await wakeLock.release(); } catch (e) {}
-  wakeLock = null;
+  const lock = wakeLock; wakeLock = null;
+  if (lock) { try { await lock.release(); } catch (e) {} }
 }
 
 // ── Relay servers ─────────────────────────────────────────────
@@ -444,7 +498,7 @@ function joinChannel() {
     if (status === 'SUBSCRIBED') {
       clearTimeout(signalFailTimer); clearTimeout(signalGiveUpTimer); signalFailTimer = signalGiveUpTimer = null;
       try { await ch.track({ t: Date.now() }); } catch (e) {}
-      if (pc && pc.connectionState === 'connected') setStatus('live', 'Connected');
+      if (pc && pc.connectionState === 'connected') showConnected();
       else if (peerId) recover();                                              // the network may have changed while offline
       else setStatus('connecting', 'Waiting for the other person…');
     } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT' || status === 'CLOSED') {
@@ -508,7 +562,8 @@ function makePC() {
     const s = mine.connectionState; dbg.conn = s; renderDbg();
     if (s === 'connected') {
       clearTimeout(watchdog); clearTimeout(lostTimer); clearTimeout(retryTimer);
-      setStatus('live', 'Connected'); getEl('no-stream-msg').style.display = 'none';
+      showConnected(); getEl('no-stream-msg').style.display = 'none';
+      if (document.visibilityState === 'hidden') send({ kind: 'away' });       // reconnected while we're away: say so again
     } else if (s === 'disconnected') {
       setStatus('connecting', 'Reconnecting…');
       clearTimeout(lostTimer);
@@ -522,6 +577,7 @@ function makePC() {
 function closePC() {
   clearTimeout(watchdog); clearTimeout(lostTimer); clearTimeout(retryTimer); clearInterval(statsTimer);
   const old = pc; pc = null; pendingCandidates = [];
+  setPartnerAway(false);
   if (old) { old.onicecandidate = old.onicecandidateerror = old.oniceconnectionstatechange = old.ontrack = old.onconnectionstatechange = null; try { old.close(); } catch (e) {} }
   getEl('remote-video').srcObject = null;
   getEl('no-stream-msg').style.display = 'flex';
@@ -582,6 +638,8 @@ async function onSignal(m) {
     else pendingCandidates.push(m.candidate);
   } else if (m.kind === 'need-offer') {
     if (iAmCaller()) { closePC(); startAsCaller(); }
+  } else if (m.kind === 'away' || m.kind === 'back') {
+    setPartnerAway(m.kind === 'away');
   }
 }
 
@@ -601,7 +659,7 @@ function cleanup(msg) {
   if (localStream) { localStream.getTracks().forEach(t => t.stop()); localStream = null; }
   releaseWakeLock();
   clearTimeout(hiddenTimer); hiddenTimer = null;
-  isMuted = false; isCamHidden = false;
+  isMuted = false; isCamHidden = false; cameraFacing = 'front';   // every call starts on the front camera
   const lv = getEl('local-video'); lv.srcObject = null; lv.style.opacity = '1';
   const bm = getEl('btn-mute'), bc = getEl('btn-cam');
   bm.classList.remove('active'); bm.title = 'Mute microphone';
@@ -613,10 +671,246 @@ function cleanup(msg) {
   showIdle(); renderDbg(); setStatus('', msg || 'Ready');
 }
 
+// ── Text chat ─────────────────────────────────────────────────
+// Separate from the video call: its own room to find the other person, and its own direct connection
+// (a WebRTC data channel) for the messages. Pairing works as for video: the smaller id places the call.
+// Nothing is saved; closing the chat clears it.
+const CHAT_ROOM = 'commbadge-chat', CHAT_MAX_LEN = 500, CHAT_HIDDEN_MS = 10 * 60 * 1000;
+const chat = { open: false, session: 0, channel: null, pc: null, dc: null, peerId: null, offerId: 0, pending: [], ice: STUN_SERVERS,
+  unacked: new Map(), nextId: 1, watchdog: null, lost: null, retry: null, rejoin: null, hidden: null, hiddenAt: 0 };
+
+const chatReady = () => !!chat.dc && chat.dc.readyState === 'open';
+const chatCaller = () => !!chat.peerId && myId < chat.peerId;
+const chatPeers = () => chat.channel ? Object.keys(chat.channel.presenceState()).filter(k => k !== myId) : [];
+
+function setChatStatus(msg) {
+  const ready = chatReady();
+  getEl('chat-dot').className = 'stream-dot ' + (ready ? 'watching' : 'connecting');
+  getEl('chat-status').textContent = ready ? 'Connected' : msg;
+  getEl('chat-input').disabled = getEl('btn-chat-send').disabled = !ready;
+}
+
+async function openChat() {
+  if (chat.open) return;
+  chat.open = true;
+  const session = ++chat.session;
+  getEl('btn-open-chat').style.display = 'none'; getEl('btn-chat').disabled = true;
+  getEl('card-chat').style.display = 'block';
+  setChatStatus('Waiting for the other person…');
+  getEl('card-chat').scrollIntoView({ block: 'nearest' });
+  const ice = await loadIceServers();
+  if (!chat.open || chat.session !== session) return;         // closed while loading
+  chat.ice = ice;
+  initSB();
+  joinChat(session);
+}
+
+function closeChat(msg) {
+  if (!chat.open) return;
+  chatSignal({ kind: 'bye' });
+  chat.open = false; chat.session++; chat.peerId = null;
+  closeChatPC();
+  leaveChatRoom();
+  clearTimeout(chat.hidden);
+  getEl('chat-log').textContent = ''; getEl('chat-input').value = '';
+  getEl('card-chat').style.display = 'none';
+  getEl('btn-open-chat').style.display = ''; getEl('btn-chat').disabled = false;
+  if (msg) showToast(msg);
+}
+
+function leaveChatRoom() {
+  clearTimeout(chat.rejoin); chat.rejoin = null;
+  const old = chat.channel; chat.channel = null;
+  if (old) { try { Promise.resolve(supabaseClient.removeChannel(old)).catch(() => {}); } catch (e) {} }
+}
+
+// The library hands back the old channel while it is still leaving, so wait until it's gone.
+async function joinChat(session) {
+  leaveChatRoom();
+  for (let i = 0; i < 60 && supabaseClient.getChannels().some(c => c.topic === 'realtime:' + CHAT_ROOM); i++) await new Promise(r => setTimeout(r, 250));
+  if (!chat.open || chat.session !== session || chat.channel) return;
+  const ch = supabaseClient.channel(CHAT_ROOM, { config: { broadcast: { self: false }, presence: { key: myId } } });
+  chat.channel = ch;
+  ch.on('broadcast', { event: 'signal' }, ({ payload }) => onChatSignal(payload));
+  ch.on('presence', { event: 'sync' }, onChatPresence);
+  ch.subscribe(async status => {
+    if (!chat.open || chat.channel !== ch) return;
+    if (status === 'SUBSCRIBED') {
+      clearTimeout(chat.rejoin); chat.rejoin = null;
+      try { await ch.track({ t: Date.now() }); } catch (e) {}
+      if (chat.channel === ch && !chat.pc) setChatStatus('Waiting for the other person…');
+    } else {                                                  // the library retries by itself; start afresh if that doesn't work
+      setChatStatus('Reconnecting to chat service…');
+      if (!chat.rejoin) chat.rejoin = setTimeout(() => { if (chat.open && chat.channel === ch) joinChat(session); }, 15000);
+    }
+  });
+}
+
+function chatSignal(msg) {
+  if (!chat.channel || !chat.peerId) return;
+  try { Promise.resolve(chat.channel.send({ type: 'broadcast', event: 'signal', payload: { from: myId, to: chat.peerId, ...msg } })).catch(() => {}); } catch (e) {}
+}
+
+function dropChatPeer(msg) { chat.peerId = null; closeChatPC(); setChatStatus(msg); }
+
+function onChatPresence() {
+  if (!chat.open || !chat.channel || chatReady()) return;     // a working chat doesn't depend on the room
+  const others = chatPeers();
+  if (!others.length) { dropChatPeer('Waiting for the other person…'); return; }
+  if (!others.includes(chat.peerId)) {
+    const state = chat.channel.presenceState();
+    const newest = k => Math.max(0, ...(state[k] || []).map(p => p.t || 0));
+    others.sort((a, b) => newest(b) - newest(a));
+    closeChatPC(); chat.peerId = others[0];
+  }
+  if (!chat.pc) { setChatStatus('Connecting…'); if (chatCaller()) startChatOffer(); }
+}
+
+function makeChatPC() {
+  closeChatPC();
+  const mine = new RTCPeerConnection({ iceServers: chat.ice, iceTransportPolicy: RELAY_ONLY ? 'relay' : 'all' });
+  chat.pc = mine;
+  mine.onicecandidate = ({ candidate }) => { if (candidate && chat.pc === mine) chatSignal({ kind: 'candidate', candidate }); };
+  mine.ondatachannel = ({ channel: dc }) => { if (chat.pc === mine) useChatDC(dc); };
+  mine.onconnectionstatechange = () => {
+    if (chat.pc !== mine) return;
+    clearTimeout(chat.lost);
+    if (mine.connectionState === 'failed') recoverChat();
+    else if (mine.connectionState === 'disconnected') chat.lost = setTimeout(() => { if (chat.pc === mine) recoverChat(); }, 8000);
+  };
+  chat.watchdog = setTimeout(() => { if (chat.pc === mine && !chatReady()) recoverChat(); }, 20000);
+  return mine;
+}
+
+function closeChatPC() {
+  clearTimeout(chat.watchdog); clearTimeout(chat.lost); clearTimeout(chat.retry);
+  const pcOld = chat.pc, dcOld = chat.dc; chat.pc = chat.dc = null; chat.pending = [];
+  if (dcOld) dcOld.onopen = dcOld.onclose = dcOld.onmessage = null;
+  if (pcOld) { pcOld.onicecandidate = pcOld.ondatachannel = pcOld.onconnectionstatechange = null; try { pcOld.close(); } catch (e) {} }
+  chat.unacked.forEach(markUnsent); chat.unacked.clear();
+}
+
+function useChatDC(dc) {
+  chat.dc = dc;
+  dc.onopen = () => { if (chat.dc === dc) { clearTimeout(chat.watchdog); setChatStatus(''); } };
+  dc.onclose = () => { if (chat.dc === dc) recoverChat(); };
+  dc.onmessage = ({ data }) => { if (chat.dc === dc) onChatMessage(data); };
+  if (dc.readyState === 'open') dc.onopen();
+}
+
+async function startChatOffer() {
+  const mine = makeChatPC();
+  useChatDC(mine.createDataChannel('chat'));
+  const id = ++chat.offerId;
+  try {
+    await mine.setLocalDescription(await mine.createOffer());
+    if (chat.pc === mine) chatSignal({ kind: 'offer', id, sdp: mine.localDescription });
+  } catch (err) { console.warn('chat offer failed', err); }
+}
+
+// Same idea as recover() for video: the caller offers again; the answerer asks for a new offer
+function recoverChat() {
+  if (!chat.open) return;
+  closeChatPC();
+  if (!chatPeers().includes(chat.peerId)) { chat.peerId = null; setChatStatus('Waiting for the other person…'); onChatPresence(); return; }
+  setChatStatus('Reconnecting…');
+  if (chatCaller()) chat.retry = setTimeout(() => { if (chat.open && !chat.pc && chatCaller()) startChatOffer(); }, 1500);
+  else {
+    chatSignal({ kind: 'need-offer' });
+    chat.retry = setTimeout(() => { if (chat.open && !chatReady()) recoverChat(); }, 8000);
+  }
+}
+
+async function onChatSignal(m) {
+  if (!chat.open || !m || m.from === myId || m.to !== myId) return;
+  if (m.kind === 'offer') {
+    if (chat.peerId && m.from !== chat.peerId && (chatReady() || chatPeers().includes(chat.peerId))) return;   // already chatting with someone else
+    chat.peerId = m.from;
+    const mine = makeChatPC();
+    setChatStatus('Connecting…');
+    try {
+      await mine.setRemoteDescription(m.sdp);
+      await flushChatCandidates(mine);
+      await mine.setLocalDescription(await mine.createAnswer());
+      if (chat.pc === mine) chatSignal({ kind: 'answer', id: m.id, sdp: mine.localDescription });
+    } catch (err) { console.warn('chat answer failed', err); }
+    return;
+  }
+  if (m.from !== chat.peerId) return;
+  const mine = chat.pc;
+  if (m.kind === 'bye') dropChatPeer('The other person left. Waiting…');
+  else if (m.kind === 'answer') {
+    if (mine && m.id === chat.offerId && mine.signalingState === 'have-local-offer') {
+      try { await mine.setRemoteDescription(m.sdp); await flushChatCandidates(mine); } catch (err) { console.warn('chat answer rejected', err); }
+    }
+  } else if (m.kind === 'candidate') {
+    if (!mine) return;
+    if (mine.remoteDescription) { try { await mine.addIceCandidate(m.candidate); } catch (e) {} }
+    else chat.pending.push(m.candidate);
+  } else if (m.kind === 'need-offer') {
+    if (chatCaller()) { setChatStatus('Reconnecting…'); startChatOffer(); }
+  }
+}
+
+async function flushChatCandidates(mine) {
+  if (chat.pc !== mine) return;
+  const list = chat.pending; chat.pending = [];
+  for (const c of list) { try { await mine.addIceCandidate(c); } catch (e) {} }
+}
+
+// Messages: { t:'msg', id, text }. The other phone replies { t:'ack', id }, so a message caught in a
+// dropped connection can be flagged instead of looking delivered.
+function sendChat(e) {
+  e.preventDefault();
+  const input = getEl('chat-input'), text = input.value.trim();
+  if (!text || !chatReady()) return;
+  const id = chat.nextId++, row = addChatRow('YOU', text);
+  row.classList.add('pending');
+  chat.unacked.set(id, row);
+  try { chat.dc.send(JSON.stringify({ t: 'msg', id, text })); } catch (err) { chat.unacked.delete(id); markUnsent(row); }
+  input.value = ''; input.focus();
+}
+
+function onChatMessage(data) {
+  let m; try { m = JSON.parse(data); } catch (e) { return; }
+  if (!m) return;
+  if (m.t === 'ack') { const row = chat.unacked.get(m.id); if (row) { row.classList.remove('pending'); chat.unacked.delete(m.id); } return; }
+  if (m.t !== 'msg' || typeof m.text !== 'string') return;
+  addChatRow('THEM', m.text.slice(0, CHAT_MAX_LEN));
+  try { chat.dc.send(JSON.stringify({ t: 'ack', id: m.id })); } catch (e) {}
+}
+
+function addChatRow(who, text) {
+  const log = getEl('chat-log'), row = document.createElement('div'), label = document.createElement('span');
+  row.className = 'chat-msg ' + who.toLowerCase();
+  label.className = 'chat-who'; label.textContent = who;
+  row.append(label, text);                                    // added as plain text, never as HTML
+  log.appendChild(row); log.scrollTop = log.scrollHeight;
+  return row;
+}
+
+function markUnsent(row) {
+  const note = document.createElement('span');
+  note.className = 'chat-note'; note.textContent = 'may not have sent';
+  row.classList.remove('pending'); row.appendChild(note);
+}
+
+document.addEventListener('visibilitychange', () => {
+  if (!chat.open) return;
+  clearTimeout(chat.hidden);
+  if (document.visibilityState === 'hidden') {
+    chat.hiddenAt = Date.now();
+    chat.hidden = setTimeout(() => closeChat(), CHAT_HIDDEN_MS);
+  } else if (chat.hiddenAt && Date.now() - chat.hiddenAt >= CHAT_HIDDEN_MS) closeChat('Chat closed after 10 minutes away');   // a locked phone may pause the timer
+  else if (chat.peerId && !chatReady()) recoverChat();
+});
+window.addEventListener('pagehide', () => { if (chat.channel) { try { chat.channel.unsubscribe(); } catch (e) {} } });
+
 // ── Page lifecycle ────────────────────────────────────────────
 // Safety net: if the page is hidden for 10 minutes mid-call, end it rather than leave the camera running.
 document.addEventListener('visibilitychange', () => {
   if (!active) return;
+  send({ kind: document.visibilityState === 'hidden' ? 'away' : 'back' });
   if (document.visibilityState === 'hidden') {
     hiddenTimer = setTimeout(() => { if (active) endCall(); }, 10 * 60 * 1000);
   } else {
