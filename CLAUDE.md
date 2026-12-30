@@ -5,7 +5,7 @@ CommBadge is a two-way video call and text chat between two people: a static PWA
 - `index.html`: the whole app (markup, CSS and JS in one file). Its sections are Config, State (with diagnostics and the stall watchdog), Camera & mic, Relay servers, Connecting two people, Text chat, Page lifecycle and Embed mode.
 - `sw.js`: service worker. `manifest.json`: PWA manifest. `icons/`: app icons.
 - **How calls connect:** both people join one Supabase Realtime room (broadcast and presence, no tables) to find each other. Video and audio then flow directly between the phones over WebRTC, or through the Metered relay (TURN) if they can't reach each other.
-- **How chat connects:** the same way, but with its own room and its own WebRTC connection, so it works with or without a call. Messages are never saved.
+- **How chat connects:** the same way, but with its own room and its own WebRTC connection, so it works with or without a call. Messages and photos go over that direct connection and are never saved. Photos are shrunk and converted to JPG on the sending phone.
 - **The Video tab** of The MurDough Matrix (`Ian-Murtha/murdough-matrix`) shows this app in an iframe at `?embed=1`. Whatever is live here is what that tab loads.
 
 Rules:
