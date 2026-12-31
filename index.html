@@ -88,6 +88,18 @@
     .chat-form input { flex: 1; min-width: 0; background: var(--surface2); border: 1px solid var(--border2); border-radius: var(--r-sm); padding: 0 12px; color: var(--text); font-family: var(--sans); font-size: 16px; }
     .chat-form input:disabled { opacity: 0.4; }
     .chat-form .call-btn { width: auto; padding: 0 18px; }
+    .chat-form .chat-photo-btn { padding: 0 11px; display: flex; align-items: center; }
+    .chat-photo-btn svg { width: 22px; height: 22px; }
+    .chat-photo { display: block; margin-top: 4px; padding: 0; border: 1px solid var(--border2); border-radius: var(--r-sm); background: none; overflow: hidden; cursor: pointer; }
+    .chat-photo img { display: block; max-width: 200px; max-height: 150px; }
+    .chat-progress { font-family: var(--mono); font-size: 11px; color: var(--muted); }
+
+    /* Full-screen photo */
+    .photo-view { position: fixed; inset: 0; z-index: 300; background: rgba(0,0,0,0.95); display: flex; flex-direction: column; padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
+    .photo-view[hidden] { display: none; }
+    .photo-view img { flex: 1; min-height: 0; width: 100%; object-fit: contain; }
+    .photo-view-bar { display: flex; gap: 8px; padding: 0.75rem; }
+    .photo-view-bar .call-btn { flex: 1; text-align: center; text-decoration: none; }
 
     /* Toast */
     .toast { position: fixed; bottom: calc(1.5rem + env(safe-area-inset-bottom)); left: 50%; transform: translateX(-50%) translateY(10px); background: var(--surface2); border: 1px solid var(--border2); border-radius: 999px; padding: 9px 20px; font-family: var(--mono); font-size: 12px; color: var(--text); opacity: 0; transition: opacity 0.2s, transform 0.2s; pointer-events: none; white-space: nowrap; z-index: 400; }
@@ -107,7 +119,7 @@
   <div id="card-action">
     <button class="call-btn green" id="btn-connect" onclick="connect()">&#9679; Connect</button>
     <button class="call-btn blue" id="btn-open-chat" onclick="openChat()" style="margin-top:0.75rem">Chat</button>
-    <div class="embed-hide" id="version-text" style="text-align:center;font-family:var(--mono);font-size:11px;color:var(--muted);padding-top:0.75rem">IPM's CommBadge v2.3.0</div>
+    <div class="embed-hide" id="version-text" style="text-align:center;font-family:var(--mono);font-size:11px;color:var(--muted);padding-top:0.75rem">IPM's CommBadge v2.4.0</div>
   </div>
 
   <!-- Video -->
@@ -158,6 +170,13 @@
     </div>
     <div class="chat-log" id="chat-log" role="log" aria-live="polite"></div>
     <form class="chat-form" onsubmit="sendChat(event)">
+      <button type="button" class="call-btn ctrl chat-photo-btn" id="btn-chat-photo" onclick="pickPhoto()" aria-label="Send a photo" title="Send a photo" disabled>
+        <svg viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+          <path d="M4 7.5h3.5L9 5h6l1.5 2.5H20v11.5H4V7.5Z" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+          <circle cx="12" cy="13" r="3.3" stroke="currentColor" stroke-width="2"/>
+        </svg>
+      </button>
+      <input type="file" id="chat-file" accept="image/*" onchange="onPhotoPicked(event)" hidden>
       <input id="chat-input" type="text" maxlength="500" placeholder="Message" aria-label="Message" autocomplete="off" enterkeyhint="send" disabled>
       <button type="submit" class="call-btn blue" id="btn-chat-send" disabled>Send</button>
     </form>
@@ -176,6 +195,13 @@
   </div>
 
 </main>
+<div class="photo-view" id="photo-view" role="dialog" aria-label="Photo" hidden>
+  <img id="photo-view-img" alt="Photo">
+  <div class="photo-view-bar">
+    <a class="call-btn blue" id="photo-view-save">Save</a>
+    <button type="button" class="call-btn ctrl" onclick="closePhoto()">Close</button>
+  </div>
+</div>
 <div class="toast" id="toast"></div>
 <script>
 // ── Config ────────────────────────────────────────────────────
@@ -213,7 +239,7 @@ function renderDbg() {
   t.dataset.txt = text; t.textContent = text;
 }
 async function copyDbg() {
-  const text = '[CommBadge v2.3.0 ' + new Date().toISOString() + ']\n' + dbgText() + '\nUA: ' + navigator.userAgent + '\nURL: ' + location.pathname + location.search;
+  const text = '[CommBadge v2.4.0 ' + new Date().toISOString() + ']\n' + dbgText() + '\nUA: ' + navigator.userAgent + '\nURL: ' + location.pathname + location.search;
   try { await navigator.clipboard.writeText(text); showToast('Diagnostics copied'); return; } catch (e) {}
   try {                                                      // fallback for browsers that block the clipboard API
     const ta = document.createElement('textarea'); ta.value = text; ta.style.position = 'fixed'; ta.style.opacity = '0';
@@ -677,7 +703,8 @@ function cleanup(msg) {
 // Nothing is saved; closing the chat clears it.
 const CHAT_ROOM = 'commbadge-chat', CHAT_MAX_LEN = 500, CHAT_HIDDEN_MS = 10 * 60 * 1000;
 const chat = { open: false, session: 0, channel: null, pc: null, dc: null, peerId: null, offerId: 0, pending: [], ice: STUN_SERVERS,
-  unacked: new Map(), nextId: 1, watchdog: null, lost: null, retry: null, rejoin: null, hidden: null, hiddenAt: 0 };
+  unacked: new Map(), nextId: 1, watchdog: null, lost: null, retry: null, rejoin: null, hidden: null, hiddenAt: 0,
+  photo: null, photoPeer: null, incoming: null, urls: [] };
 
 const chatReady = () => !!chat.dc && chat.dc.readyState === 'open';
 const chatCaller = () => !!chat.peerId && myId < chat.peerId;
@@ -688,6 +715,7 @@ function setChatStatus(msg) {
   getEl('chat-dot').className = 'stream-dot ' + (ready ? 'watching' : 'connecting');
   getEl('chat-status').textContent = ready ? 'Connected' : msg;
   getEl('chat-input').disabled = getEl('btn-chat-send').disabled = !ready;
+  getEl('btn-chat-photo').disabled = !ready || !!chat.photo;  // one photo at a time
 }
 
 async function openChat() {
@@ -712,6 +740,8 @@ function closeChat(msg) {
   closeChatPC();
   leaveChatRoom();
   clearTimeout(chat.hidden);
+  chat.photo = null; closePhoto();
+  chat.urls.forEach(u => URL.revokeObjectURL(u)); chat.urls = [];
   getEl('chat-log').textContent = ''; getEl('chat-input').value = '';
   getEl('card-chat').style.display = 'none';
   getEl('btn-open-chat').style.display = ''; getEl('btn-chat').disabled = false;
@@ -788,11 +818,13 @@ function closeChatPC() {
   if (dcOld) dcOld.onopen = dcOld.onclose = dcOld.onmessage = null;
   if (pcOld) { pcOld.onicecandidate = pcOld.ondatachannel = pcOld.onconnectionstatechange = null; try { pcOld.close(); } catch (e) {} }
   chat.unacked.forEach(markUnsent); chat.unacked.clear();
+  if (chat.photo && chat.photo.started) endPhoto(chat.photo); // one still waiting to start is kept for the reconnect
+  if (chat.incoming) dropIncoming();
 }
 
 function useChatDC(dc) {
-  chat.dc = dc;
-  dc.onopen = () => { if (chat.dc === dc) { clearTimeout(chat.watchdog); setChatStatus(''); } };
+  chat.dc = dc; dc.binaryType = 'arraybuffer';
+  dc.onopen = () => { if (chat.dc === dc) { clearTimeout(chat.watchdog); setChatStatus(''); sendPhoto(); } };
   dc.onclose = () => { if (chat.dc === dc) recoverChat(); };
   dc.onmessage = ({ data }) => { if (chat.dc === dc) onChatMessage(data); };
   if (dc.readyState === 'open') dc.onopen();
@@ -872,9 +904,11 @@ function sendChat(e) {
 }
 
 function onChatMessage(data) {
+  if (data instanceof ArrayBuffer) { onPhotoChunk(data); return; }
   let m; try { m = JSON.parse(data); } catch (e) { return; }
   if (!m) return;
-  if (m.t === 'ack') { const row = chat.unacked.get(m.id); if (row) { row.classList.remove('pending'); chat.unacked.delete(m.id); } return; }
+  if (m.t === 'ack') { const row = chat.unacked.get(m.id); if (row) { row.classList.remove('pending'); setProgress(row, ''); chat.unacked.delete(m.id); if (chat.photo && chat.photo.row === row) endPhoto(chat.photo); } return; }
+  if (m.t === 'img') { startIncoming(m); return; }
   if (m.t !== 'msg' || typeof m.text !== 'string') return;
   addChatRow('THEM', m.text.slice(0, CHAT_MAX_LEN));
   try { chat.dc.send(JSON.stringify({ t: 'ack', id: m.id })); } catch (e) {}
@@ -889,11 +923,133 @@ function addChatRow(who, text) {
   return row;
 }
 
-function markUnsent(row) {
+function markUnsent(row) { addChatNote(row, 'may not have sent'); }
+function addChatNote(row, text) {
   const note = document.createElement('span');
-  note.className = 'chat-note'; note.textContent = 'may not have sent';
-  row.classList.remove('pending'); row.appendChild(note);
+  note.className = 'chat-note'; note.textContent = text;
+  setProgress(row, ''); row.classList.remove('pending'); row.appendChild(note);
 }
+
+// ── Chat photos ───────────────────────────────────────────────
+// A photo is shrunk and re-saved as a JPG on this phone (which also drops its location data), then sent as
+// { t:'img', id, size } followed by its bytes in small pieces. The other phone acks it once it has them all.
+const PHOTO_MAX_SIDE = 1600, PHOTO_QUALITY = 0.85, PHOTO_MAX_BYTES = 5 * 1024 * 1024, PHOTO_CHUNK = 16 * 1024, PHOTO_BUFFER = 256 * 1024;
+
+function pickPhoto() {
+  if (!chatReady() || chat.photo) return;
+  chat.photoPeer = chat.peerId;                               // who it's for, in case choosing it interrupts the chat
+  const input = getEl('chat-file'); input.value = ''; input.click();
+}
+
+async function onPhotoPicked(e) {
+  const file = e.target.files && e.target.files[0]; if (!file) return;
+  if (!chat.open) { showToast('Chat closed — photo not sent'); return; }
+  if (chat.photo) return;
+  const p = chat.photo = { row: addChatRow('YOU', ''), peer: chat.photoPeer, data: null, started: false, timer: null };
+  p.row.classList.add('pending'); setProgress(p.row, 'Preparing photo…');
+  getEl('btn-chat-photo').disabled = true;
+  let blob = null;
+  try { blob = await toJpeg(file); } catch (err) { console.warn('photo not readable', err); }
+  const data = blob && await blob.arrayBuffer();
+  if (chat.photo !== p) return;                               // chat closed meanwhile
+  if (!data || data.byteLength > PHOTO_MAX_BYTES) {
+    p.row.remove(); endPhoto(p);
+    showToast(data ? 'Photo is too large to send' : "Can't open this photo — try a JPG or a screenshot");
+    return;
+  }
+  p.data = data;
+  showPhotoInRow(p.row, blob);
+  setProgress(p.row, 'Waiting to reconnect…');
+  sendPhoto();
+}
+
+async function toJpeg(file) {
+  const url = URL.createObjectURL(file);
+  try {
+    const img = new Image(); img.src = url; await img.decode();
+    const scale = Math.min(1, PHOTO_MAX_SIDE / Math.max(img.naturalWidth, img.naturalHeight));
+    const c = document.createElement('canvas');
+    c.width = Math.max(1, Math.round(img.naturalWidth * scale)); c.height = Math.max(1, Math.round(img.naturalHeight * scale));
+    const g = c.getContext('2d');
+    g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height);   // JPG has no transparency
+    g.imageSmoothingQuality = 'high'; g.drawImage(img, 0, 0, c.width, c.height);
+    return await new Promise(r => c.toBlob(r, 'image/jpeg', PHOTO_QUALITY));
+  } finally { URL.revokeObjectURL(url); }
+}
+
+// Send the chosen photo now, or do nothing until the chat is connected (called again when it is)
+async function sendPhoto() {
+  const p = chat.photo, dc = chat.dc;
+  if (!p || !p.data || p.started || !chatReady()) return;
+  if (chat.peerId !== p.peer) { addChatNote(p.row, 'not sent'); endPhoto(p); return; }   // someone else is here now
+  p.started = true;
+  const id = chat.nextId++, size = p.data.byteLength;
+  chat.unacked.set(id, p.row);
+  const giveUp = () => { if (chat.photo === p) { chat.unacked.delete(id); markUnsent(p.row); endPhoto(p); } };
+  try {
+    dc.send(JSON.stringify({ t: 'img', id, size }));
+    for (let at = 0; at < size; at += PHOTO_CHUNK) {
+      while (chat.photo === p && dc.bufferedAmount > PHOTO_BUFFER) await new Promise(r => setTimeout(r, 30));   // don't outrun the connection
+      if (chat.photo !== p) return;                           // connection lost or chat closed
+      dc.send(p.data.slice(at, at + PHOTO_CHUNK));
+      setProgress(p.row, 'Sending ' + Math.floor(Math.max(0, at - dc.bufferedAmount) / size * 100) + '%');
+    }
+    p.timer = setTimeout(giveUp, 30000);                      // never confirmed (for example, the other phone has an older version)
+  } catch (err) { giveUp(); }
+}
+
+function endPhoto(p) {
+  clearTimeout(p.timer);
+  if (chat.photo === p) chat.photo = null;
+  getEl('btn-chat-photo').disabled = !chatReady();
+}
+
+function startIncoming(m) {
+  if (chat.incoming) dropIncoming();
+  if (!Number.isInteger(m.size) || m.size < 1 || m.size > PHOTO_MAX_BYTES) return;
+  chat.incoming = { id: m.id, size: m.size, got: 0, parts: [], row: addChatRow('THEM', '') };
+  setProgress(chat.incoming.row, 'Receiving photo…');
+}
+
+function onPhotoChunk(buf) {
+  const p = chat.incoming; if (!p) return;
+  p.parts.push(buf); p.got += buf.byteLength;
+  if (p.got > p.size) { dropIncoming(); return; }
+  if (p.got < p.size) { setProgress(p.row, 'Receiving photo ' + Math.floor(p.got / p.size * 100) + '%'); return; }
+  chat.incoming = null; setProgress(p.row, '');
+  showPhotoInRow(p.row, new Blob(p.parts, { type: 'image/jpeg' }));
+  try { chat.dc.send(JSON.stringify({ t: 'ack', id: p.id })); } catch (e) {}
+}
+
+function dropIncoming() { const p = chat.incoming; chat.incoming = null; addChatNote(p.row, "photo didn't arrive"); }
+
+function setProgress(row, text) {
+  let el = row.querySelector('.chat-progress');
+  if (!text) { if (el) el.remove(); return; }
+  if (!el) { el = document.createElement('span'); el.className = 'chat-progress'; row.appendChild(el); }
+  if (el.textContent !== text) el.textContent = text;
+}
+
+function showPhotoInRow(row, blob) {
+  const url = URL.createObjectURL(blob); chat.urls.push(url);
+  const btn = document.createElement('button'), img = document.createElement('img'), log = getEl('chat-log');
+  btn.type = 'button'; btn.className = 'chat-photo'; btn.setAttribute('aria-label', 'Open photo');
+  btn.onclick = () => openPhoto(url);
+  img.alt = 'Photo'; img.onload = () => { log.scrollTop = log.scrollHeight; };
+  img.onerror = () => { btn.remove(); addChatNote(row, "photo can't be shown"); };
+  img.src = url; btn.appendChild(img); row.appendChild(btn);
+}
+
+function openPhoto(url) {
+  getEl('photo-view-img').src = url;
+  const save = getEl('photo-view-save'); save.href = url; save.download = 'commbadge-' + new Date().toISOString().slice(0, 19).replace(/[T:]/g, '-') + '.jpg';
+  getEl('photo-view').hidden = false;
+}
+function closePhoto() {
+  getEl('photo-view').hidden = true;
+  getEl('photo-view-img').removeAttribute('src'); getEl('photo-view-save').removeAttribute('href');
+}
+document.addEventListener('keydown', e => { if (e.key === 'Escape') closePhoto(); });
 
 document.addEventListener('visibilitychange', () => {
   if (!chat.open) return;
